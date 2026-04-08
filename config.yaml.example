@@ -1,0 +1,149 @@
+# ╔══════════════════════════════════════════════════════════════════════════╗
+# ║  CloudAudit Pro — Full Configuration Reference                          ║
+# ║  Copy to config.yaml and fill in your values.                           ║
+# ║  Run 'cloudaudit setup' for an interactive wizard.                      ║
+# ╚══════════════════════════════════════════════════════════════════════════╝
+
+cloudaudit:
+
+  # ── Master account ─────────────────────────────────────────────────────────
+  # The AWS account where CloudAudit Pro runs (not necessarily being audited)
+  master_account_id: '123456789012'
+  master_region: 'us-east-1'
+  default_role_name: 'CloudAuditRole'    # Role name deployed in all target accounts
+
+  # ── Default scan regions ───────────────────────────────────────────────────
+  # Scanned in all accounts unless overridden at account level
+  default_regions:
+    - us-east-1
+    - us-east-2
+    - us-west-2
+    - eu-west-1
+    # - eu-central-1
+    # - ap-southeast-1
+    # - ap-northeast-1
+
+  # ── Target accounts ────────────────────────────────────────────────────────
+  # Add every AWS account you want audited.
+  # CloudAudit will assume CloudAuditRole in each account.
+  accounts:
+    - account_id: '111111111111'
+      name: 'production'
+      role_name: 'CloudAuditRole'
+      tags:
+        team: platform
+        environment: production
+
+    - account_id: '222222222222'
+      name: 'staging'
+      role_name: 'CloudAuditRole'
+      # regions: [us-east-1, us-west-2]    # Override default regions per account
+
+    - account_id: '333333333333'
+      name: 'development'
+      role_name: 'CloudAuditRole'
+      tags:
+        team: engineering
+
+  # ── Modules to run ─────────────────────────────────────────────────────────
+  # Remove any module to skip it entirely.
+  # Use 'cloudaudit scan --module security' to run a single module ad-hoc.
+  modules:
+    - security         # IAM blast radius, SGs, S3, CloudTrail, GuardDuty, KMS
+    - cost             # Compute Optimizer, gp2→gp3, idle resources, RI coverage
+    - access           # Credential report, Access Analyzer, cross-account roles
+    - health           # EOL OS/AMI, cert expiry, RDS/EKS versions, Lambda runtimes
+    - network          # VPC flow logs, public resources, WAF on ALBs
+    - data_protection  # S3 versioning, RDS backup/encryption, EBS, DynamoDB PITR
+    - compliance       # CIS/Well-Architected/SOC2/PCI scoring
+
+  # ── Scan performance ───────────────────────────────────────────────────────
+  scan:
+    max_accounts_parallel: 5       # Accounts scanned simultaneously
+    max_regions_parallel: 3        # Regions per account scanned simultaneously
+    api_calls_per_second: 10.0     # Global API rate limit (per service is lower)
+    retry_max_attempts: 5          # Max retries on throttling
+    retry_base_delay: 1.0          # Base delay (seconds) for exponential backoff
+    checkpoint_dir: ./runs         # Where per-run checkpoints are stored
+
+  # ── Detection thresholds ───────────────────────────────────────────────────
+  thresholds:
+    ec2_cpu_low_pct: 5.0           # EC2 average CPU below this = idle
+    ec2_cpu_high_pct: 85.0         # EC2 average CPU above this = over-utilized
+    rds_cpu_low_pct: 5.0           # RDS average CPU below this = idle
+    ebs_unattached_days: 7         # Days unattached before flagging EBS volumes
+    snapshot_age_days: 30          # Days before flagging old snapshots
+    access_key_age_days: 90        # Days before flagging stale access keys
+    cert_expiry_warn_days: 60      # Days before cert expiry = WARN
+    cert_expiry_critical_days: 30  # Days before cert expiry = CRITICAL
+    ri_coverage_min_pct: 70.0      # Minimum RI/SP coverage target (%)
+    metric_lookback_days: 14       # CloudWatch metric lookback window (days)
+
+  # ── Reports ────────────────────────────────────────────────────────────────
+  report:
+    output_dir: './output'
+    company_name: 'Acme Corp'      # Appears in report headers
+    logo_path: ''                  # Path to company logo PNG (optional, for PDF)
+    formats:
+      - html                       # Interactive engineer report
+      - pdf                        # Executive 2-page summary
+      - xlsx                       # FinOps pivot-table data
+      - sarif                      # Machine-readable (Security Hub / GitHub)
+    include_suppressed: false      # Show suppressed findings in reports
+
+  # ── AI Analysis (optional) ─────────────────────────────────────────────────
+  # Requires: pip install anthropic && export ANTHROPIC_API_KEY=sk-ant-...
+  # Use: cloudaudit scan --ai (override) or set enabled: true here
+  ai:
+    enabled: false
+    model: 'claude-sonnet-4-20250514'
+    max_tokens: 4096
+    api_key_env_var: ANTHROPIC_API_KEY   # Environment variable name
+
+  # ── Notifications (all optional) ──────────────────────────────────────────
+  notifications:
+    # Slack: Post summary + critical alerts to a channel
+    slack_webhook_url: ''          # https://hooks.slack.com/services/...
+    slack_channel: '#aws-audit'
+
+    # Email: Executive PDF auto-attached via Amazon SES
+    email_recipients:
+      - ciso@example.com
+      - engineering-leads@example.com
+    ses_from_address: 'cloudaudit@example.com'
+    ses_region: 'us-east-1'
+
+  # ── S3 Archival (optional) ─────────────────────────────────────────────────
+  # Upload all run artifacts to S3 for long-term storage and Athena queries
+  s3_archival:
+    enabled: false
+    bucket: 'my-cloudaudit-archives'
+    prefix: 'cloudaudit-runs'      # s3://my-cloudaudit-archives/cloudaudit-runs/YYYY/MM/DD/run-id/
+    region: 'us-east-1'
+
+  # ── AWS Security Hub (optional) ────────────────────────────────────────────
+  # Push ASFF-format findings to Security Hub for centralized tracking
+  security_hub:
+    enabled: false
+    region: 'us-east-1'
+
+  # ── Jira (optional) ────────────────────────────────────────────────────────
+  # Auto-create Jira tickets for NEW Critical/High findings
+  jira:
+    enabled: false
+    base_url: 'https://myorg.atlassian.net'
+    project_key: 'SEC'
+    user_email: 'cloudaudit@example.com'
+    api_token_env: JIRA_API_TOKEN   # Environment variable name
+    create_for:
+      - CRITICAL
+      - HIGH
+
+  # ── Compliance frameworks ──────────────────────────────────────────────────
+  compliance:
+    frameworks:
+      - cis               # CIS AWS Foundations Benchmark v2.0 (default)
+      - well_architected  # AWS Well-Architected Framework (default)
+      # - soc2            # SOC 2 Type II relevant controls (opt-in)
+      # - pci             # PCI DSS v4.0 (opt-in, for payment accounts)
+      # - nist            # NIST 800-53 (opt-in)

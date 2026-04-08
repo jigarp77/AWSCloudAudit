@@ -1,0 +1,174 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >
+  CloudAudit Pro — IAM Role for target accounts.
+  Deploy this in EVERY account you want audited.
+  ZERO write permissions. All actions are read-only.
+
+Parameters:
+  MasterAccountId:
+    Type: String
+    Description: AWS Account ID of the master/audit-runner account
+    AllowedPattern: '[0-9]{12}'
+
+  RoleName:
+    Type: String
+    Default: CloudAuditRole
+    Description: Name of the IAM role to create
+
+  ExternalId:
+    Type: String
+    Default: ''
+    Description: Optional ExternalId for extra security on AssumeRole
+
+Conditions:
+  HasExternalId: !Not [!Equals [!Ref ExternalId, '']]
+
+Resources:
+  CloudAuditRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Ref RoleName
+      Description: >
+        CloudAudit Pro read-only audit role.
+        Allows the master account audit runner to scan this account.
+        Zero write permissions.
+
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              AWS: !Sub 'arn:aws:iam::${MasterAccountId}:root'
+            Action: sts:AssumeRole
+            Condition: !If
+              - HasExternalId
+              - StringEquals:
+                  sts:ExternalId: !Ref ExternalId
+              - !Ref 'AWS::NoValue'
+
+      ManagedPolicyArns:
+        # Broad read-only access across all services
+        - arn:aws:iam::aws:policy/ReadOnlyAccess
+        # Security-specific reads: Config, GuardDuty, SecurityHub, Inspector
+        - arn:aws:iam::aws:policy/SecurityAudit
+
+      Policies:
+        - PolicyName: CloudAuditExtendedReadOnly
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              # ── IAM Credential Report ──────────────────────────────────────
+              - Sid: IAMCredentialReport
+                Effect: Allow
+                Action:
+                  - iam:GenerateCredentialReport
+                  - iam:GetCredentialReport
+                  - iam:GetAccountAuthorizationDetails
+                  - iam:GetAccountPasswordPolicy
+                  - iam:GetAccountSummary
+                  - iam:ListMFADevices
+                  - iam:ListVirtualMFADevices
+                Resource: '*'
+
+              # ── Cost Explorer ──────────────────────────────────────────────
+              - Sid: CostExplorer
+                Effect: Allow
+                Action:
+                  - ce:GetCostAndUsage
+                  - ce:GetReservationCoverage
+                  - ce:GetReservationPurchaseRecommendation
+                  - ce:GetSavingsPlansCoverage
+                  - ce:GetSavingsPlansUtilization
+                  - ce:GetRightsizingRecommendation
+                  - ce:DescribeCostCategoryDefinition
+                  - ce:ListCostCategoryDefinitions
+                Resource: '*'
+
+              # ── Compute Optimizer ──────────────────────────────────────────
+              - Sid: ComputeOptimizer
+                Effect: Allow
+                Action:
+                  - compute-optimizer:GetEC2InstanceRecommendations
+                  - compute-optimizer:GetEBSVolumeRecommendations
+                  - compute-optimizer:GetLambdaFunctionRecommendations
+                  - compute-optimizer:GetECSServiceRecommendations
+                  - compute-optimizer:DescribeRecommendationExportJobs
+                Resource: '*'
+
+              # ── AWS Health ─────────────────────────────────────────────────
+              - Sid: AWSHealth
+                Effect: Allow
+                Action:
+                  - health:DescribeEvents
+                  - health:DescribeEventDetails
+                  - health:DescribeAffectedEntities
+                  - health:DescribeEventAggregates
+                  - health:DescribeAffectedAccountsForOrganization
+                Resource: '*'
+
+              # ── Support (Trusted Advisor) ──────────────────────────────────
+              - Sid: TrustedAdvisor
+                Effect: Allow
+                Action:
+                  - support:DescribeTrustedAdvisorChecks
+                  - support:DescribeTrustedAdvisorCheckResult
+                  - support:DescribeTrustedAdvisorCheckSummaries
+                Resource: '*'
+
+              # ── IAM Access Analyzer ────────────────────────────────────────
+              - Sid: AccessAnalyzer
+                Effect: Allow
+                Action:
+                  - access-analyzer:ListAnalyzers
+                  - access-analyzer:ListFindings
+                  - access-analyzer:GetFinding
+                  - access-analyzer:ListTagsForResource
+                Resource: '*'
+
+              # ── CloudWatch Metrics (P95 utilization) ───────────────────────
+              - Sid: CloudWatchMetrics
+                Effect: Allow
+                Action:
+                  - cloudwatch:GetMetricStatistics
+                  - cloudwatch:GetMetricData
+                  - cloudwatch:ListMetrics
+                  - cloudwatch:DescribeAlarms
+                Resource: '*'
+
+              # ── WAF v2 ─────────────────────────────────────────────────────
+              - Sid: WAFv2Read
+                Effect: Allow
+                Action:
+                  - wafv2:GetWebACLForResource
+                  - wafv2:ListWebACLs
+                  - wafv2:GetWebACL
+                Resource: '*'
+
+              # ── Organizations (for SCP analysis) ──────────────────────────
+              - Sid: OrganizationsRead
+                Effect: Allow
+                Action:
+                  - organizations:DescribeOrganization
+                  - organizations:ListPolicies
+                  - organizations:DescribePolicy
+                  - organizations:ListTargetsForPolicy
+                Resource: '*'
+
+      Tags:
+        - Key: Purpose
+          Value: CloudAuditPro
+        - Key: ManagedBy
+          Value: CloudFormation
+        - Key: MasterAccount
+          Value: !Ref MasterAccountId
+
+Outputs:
+  CloudAuditRoleArn:
+    Description: ARN of the CloudAudit role — add this to config.yaml
+    Value: !GetAtt CloudAuditRole.Arn
+    Export:
+      Name: !Sub '${AWS::StackName}-RoleArn'
+
+  CloudAuditRoleName:
+    Description: Name of the CloudAudit role
+    Value: !Ref CloudAuditRole

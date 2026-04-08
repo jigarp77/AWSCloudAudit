@@ -1,0 +1,145 @@
+name: CloudAudit Pro — AWS Security & Cost Audit
+
+on:
+  schedule:
+    # Every Tuesday at 6:00 AM UTC
+    - cron: '0 6 * * 2'
+  workflow_dispatch:
+    inputs:
+      modules:
+        description: 'Modules to run (comma-separated, or "all")'
+        required: false
+        default: 'all'
+      accounts:
+        description: 'Account IDs to scan (comma-separated, empty = all)'
+        required: false
+        default: ''
+      severity:
+        description: 'Minimum severity: CRITICAL, HIGH, MEDIUM, LOW'
+        required: false
+        default: ''
+      enable_ai:
+        description: 'Enable AI analysis'
+        type: boolean
+        required: false
+        default: false
+      dry_run:
+        description: 'Dry run only (no scanning)'
+        type: boolean
+        required: false
+        default: false
+
+permissions:
+  id-token: write    # Required for OIDC authentication
+  contents: read
+  security-events: write   # Required for SARIF upload to GitHub Security
+
+jobs:
+  audit:
+    name: CloudAudit Scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: 'pip'
+
+      - name: Install dependencies
+        run: |
+          pip install -r requirements.txt
+          pip install -e .
+
+      - name: Configure AWS credentials (OIDC)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_AUDIT_ROLE_ARN }}
+          aws-region: us-east-1
+          role-session-name: CloudAuditPro-GitHubActions
+
+      - name: Pre-flight validation
+        run: cloudaudit validate --quick
+
+      - name: Build scan flags
+        id: flags
+        run: |
+          FLAGS=""
+          if [ "${{ github.event.inputs.modules }}" != "all" ] && [ -n "${{ github.event.inputs.modules }}" ]; then
+            for mod in $(echo "${{ github.event.inputs.modules }}" | tr ',' ' '); do
+              FLAGS="$FLAGS --module $mod"
+            done
+          fi
+          if [ -n "${{ github.event.inputs.accounts }}" ]; then
+            for acc in $(echo "${{ github.event.inputs.accounts }}" | tr ',' ' '); do
+              FLAGS="$FLAGS --account $acc"
+            done
+          fi
+          if [ -n "${{ github.event.inputs.severity }}" ]; then
+            FLAGS="$FLAGS --severity ${{ github.event.inputs.severity }}"
+          fi
+          if [ "${{ github.event.inputs.enable_ai }}" == "true" ]; then
+            FLAGS="$FLAGS --ai"
+          fi
+          if [ "${{ github.event.inputs.dry_run }}" == "true" ]; then
+            FLAGS="$FLAGS --dry-run"
+          fi
+          echo "scan_flags=$FLAGS" >> $GITHUB_OUTPUT
+
+      - name: Run CloudAudit Scan
+        env:
+          ANTHROPIC_API_KEY:  ${{ secrets.ANTHROPIC_API_KEY }}
+          JIRA_API_TOKEN:     ${{ secrets.JIRA_API_TOKEN }}
+          CLOUDAUDIT_TRIGGER: github-actions
+        run: |
+          cloudaudit scan ${{ steps.flags.outputs.scan_flags }} --skip-preflight
+        continue-on-error: true  # Don't fail workflow if critical findings found
+
+      - name: Upload SARIF to GitHub Security
+        if: always()
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: output/
+          category: cloudaudit-pro
+        continue-on-error: true
+
+      - name: Upload HTML report as artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: cloudaudit-report-${{ github.run_id }}
+          path: |
+            output/*.html
+            output/*.xlsx
+            output/*.pdf
+          retention-days: 90
+
+      - name: Upload run data as artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: cloudaudit-run-data-${{ github.run_id }}
+          path: runs/
+          retention-days: 30
+
+      - name: Check for critical findings
+        if: always()
+        run: |
+          # Check if the scan produced critical findings (exit code 2)
+          LATEST_RUN=$(ls -t runs/ | head -1)
+          if [ -f "runs/$LATEST_RUN/org_results.json" ]; then
+            CRITICALS=$(cat "runs/$LATEST_RUN/org_results.json" | python3 -c "
+          import json,sys
+          d=json.load(sys.stdin)
+          c=sum(1 for ar in d.get('account_results',[]) for f in ar.get('findings',[]) if f.get('severity')=='CRITICAL' and not f.get('suppressed'))
+          print(c)
+            ")
+            echo "Critical findings: $CRITICALS"
+            if [ "$CRITICALS" -gt 0 ]; then
+              echo "::warning::CloudAudit Pro found $CRITICALS CRITICAL findings. Review the report."
+            fi
+          fi
