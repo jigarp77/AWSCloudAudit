@@ -2,7 +2,7 @@
 
 **Enterprise AWS Multi-Account Audit Tool with AI Analysis**
 
-Built by [Jigar Patel](https://crescix.com) — a production-grade security, cost, and compliance audit tool for organizations running AWS at scale.
+Built by [Jigar Patel](https://jigarp77.github.io/) — a production-grade security, cost, and compliance audit tool for organizations running AWS at scale.
 
 ---
 
