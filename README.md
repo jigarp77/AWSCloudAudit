@@ -274,4 +274,4 @@ CLI / Jenkins / GitHub Actions
 
 ## License
 
-MIT — Built by [Crescix](https://crescix.com)
+MIT — Built by [JIGAR](https://jigarp77.github.io/)
